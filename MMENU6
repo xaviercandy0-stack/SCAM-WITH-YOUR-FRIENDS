@@ -1,0 +1,338 @@
+--[[ SECRET PANEL v10 // TABLET EXTREME (Android 16 / Tab A9)
+     Enfoque: Auto-Farm por teletransporte, Auto-Minigame, ESP y Mods.
+]]
+
+if getgenv().SP_v10 then
+    pcall(function() getgenv().SP_v10:Destroy() end)
+    if getgenv().SP_v10_Conns then
+        for _, c in pairs(getgenv().SP_v10_Conns) do pcall(function() c:Disconnect() end) end
+    end
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local VirtualUser = game:GetService("VirtualUser")
+local player = Players.LocalPlayer
+
+local conns = {}
+local function track(c) table.insert(conns, c) end
+getgenv().SP_v10_Conns = conns
+
+local state = {
+    AutoFarm = false, AutoDefense = false, Aggressive = false, AutoMinigame = false,
+    ESP_NPC = false, ESP_Threat = false,
+    Speed = false, Fly = false, Noclip = false, GodMode = false, AntiAFK = false
+}
+
+local function notify(t)
+    pcall(function() StarterGui:SetCore("SendNotification", {Title="Secret Panel", Text=t, Duration=3}) end)
+end
+
+-- ══════════ MODS DE MOVIMIENTO ══════════
+local flyObj, flyGyro, flyConn
+local function startFly()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    flyObj = Instance.new("BodyVelocity")
+    flyObj.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    flyObj.Velocity = Vector3.zero
+    flyObj.Parent = hrp
+
+    flyGyro = Instance.new("BodyGyro")
+    flyGyro.P = 9e4
+    flyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    flyGyro.CFrame = hrp.CFrame
+    flyGyro.Parent = hrp
+
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not flyObj or not flyObj.Parent then return end
+        local cam = workspace.CurrentCamera
+        local moveDir = UIS:GetMoveVector()
+        local dir = cam.CFrame.LookVector * -moveDir.Z + cam.CFrame.RightVector * moveDir.X
+        -- Multiplicador de velocidad para tablet
+        flyObj.Velocity = dir * 75 + Vector3.new(0, 15, 0) 
+        flyGyro.CFrame = cam.CFrame
+    end)
+end
+
+local function stopFly()
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    if flyObj then flyObj:Destroy(); flyObj = nil end
+    if flyGyro then flyGyro:Destroy(); flyGyro = nil end
+end
+
+local noclipParts = setmetatable({}, {__mode="k"})
+track(RunService.Stepped:Connect(function()
+    local char = player.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    
+    if state.Noclip then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") and p.CanCollide then
+                noclipParts[p] = true
+                p.CanCollide = false
+            end
+        end
+    elseif next(noclipParts) then
+        for p in pairs(noclipParts) do if p.Parent then p.CanCollide = true end end
+        table.clear(noclipParts)
+    end
+
+    if hum then
+        if state.GodMode then hum.Health = hum.MaxHealth end
+        if state.Speed then hum.WalkSpeed = 60 elseif hum.WalkSpeed == 60 then hum.WalkSpeed = 16 end
+    end
+end))
+
+-- ══════════ AUTO FARM CON TELETRANSPORTE ══════════
+local function getTargetPrompt(mode)
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+
+    local best, bestDist = nil, math.huge
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Enabled then
+            local t = (d.ActionText .. d.ObjectText):lower()
+            local isFarm = t:find("clean") or t:find("trash") or t:find("generator") or t:find("evidence") or t:find("call") or t:find("scam") or t:find("use")
+            local isDef = t:find("hack") or t:find("fire") or t:find("toilet") or t:find("fix") or t:find("bonk") or t:find("repair")
+            
+            if (mode == "farm" and isFarm) or (mode == "def" and isDef) then
+                local host = d.Parent
+                local pos = host and (host:IsA("BasePart") and host.Position or (host:FindFirstChildWhichIsA("BasePart") and host:FindFirstChildWhichIsA("BasePart").Position))
+                if pos then
+                    local dist = (hrp.Position - pos).Magnitude
+                    if dist < bestDist then
+                        best, bestDist = { prompt = d, pos = pos }, dist
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+track(task.spawn(function()
+    while task.wait(0.25) do
+        if state.AutoFarm or state.AutoDefense then
+            local mode = state.AutoFarm and "farm" or "def"
+            local target = getTargetPrompt(mode)
+            
+            if target then
+                local char = player.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                
+                -- Modo Agresivo: Teletransporte directo al objeto
+                if state.Aggressive and hrp then
+                    hrp.CFrame = CFrame.new(target.pos + Vector3.new(0, 2.5, 0))
+                    task.wait(0.05)
+                end
+                
+                -- Disparar el Prompt
+                pcall(function()
+                    target.prompt.HoldDuration = 0
+                    if fireproximityprompt then 
+                        fireproximityprompt(target.prompt) 
+                    else 
+                        target.prompt:InputHoldBegin(); task.wait(0.05); target.prompt:InputHoldEnd() 
+                    end
+                end)
+            end
+        end
+    end
+end))
+
+-- ══════════ AUTO MINIJUEGO (DropMerge) ══════════
+track(task.spawn(function()
+    while task.wait(0.1) do
+        if state.AutoMinigame then
+            local pg = player:FindFirstChild("PlayerGui")
+            if pg then
+                for _, gui in ipairs(pg:GetDescendants()) do
+                    if gui:IsA("TextButton") or gui:IsA("ImageButton") then
+                        local pName = gui.Parent and gui.Parent.Name:lower() or ""
+                        local gName = gui.Name:lower()
+                        -- Si el botón está dentro de un menú de minijuego o se llama Drop/Merge
+                        if pName:find("drop") or pName:find("merge") or pName:find("minigame") or gName:find("drop") then
+                            pcall(function() gui:Activate() end)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end))
+
+-- ══════════ ESP DE NPCs Y AMENAZAS ══════════
+local marks = {}
+local function clearESP()
+    for _, m in pairs(marks) do if m and m.Parent then m:Destroy() end end
+    table.clear(marks)
+end
+
+track(RunService.Heartbeat:Connect(function()
+    if not state.ESP_NPC and not state.ESP_Threat then return end
+    local char = player.Character
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("Model") and v ~= char and not marks[v] then
+            local hum = v:FindFirstChildOfClass("Humanoid")
+            if hum then
+                local name = v.Name:lower()
+                local isThreat = name:find("fbi") or name:find("irs") or name:find("hacker") or name:find("boss") or name:find("police")
+                local isNPC = not Players:GetPlayerFromCharacter(v) and not isThreat
+                
+                if (state.ESP_Threat and isThreat) or (state.ESP_NPC and isNPC) then
+                    local hl = Instance.new("Highlight")
+                    hl.FillColor = isThreat and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 255, 100)
+                    hl.OutlineColor = Color3.new(1,1,1)
+                    hl.FillTransparency = 0.5
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = v
+                    marks[v] = hl
+                end
+            end
+        end
+    end
+end))
+
+-- ══════════ ANTI-AFK ══════════
+track(player.Idled:Connect(function()
+    if state.AntiAFK then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end))
+
+-- ══════════ UI OPTIMIZADA PARA TABLET (Táctil) ══════════
+local gui = Instance.new("ScreenGui")
+gui.Name = "SecretPanel_v10"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() gui.Parent = gethui() end)
+if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
+getgenv().SP_v10 = gui
+
+-- Ventana un poco más grande para la tablet
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 300, 0, 420)
+main.Position = UDim2.new(0.5, -150, 0.5, -210)
+main.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+main.BorderSizePixel = 0
+main.Active = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = Color3.fromRGB(120, 90, 255); stroke.Thickness = 1.5
+
+-- Header
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 40)
+header.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+header.Parent = main
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -10, 1, 0)
+title.Position = UDim2.new(0, 12, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "SECRET // TAB A9 EXTREME"
+title.TextColor3 = Color3.fromRGB(200, 200, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+-- Arrastre táctil (Soporte para Tablets)
+local dragging, dragStart, startPos
+header.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true; dragStart = i.Position; startPos = main.Position
+    end
+end)
+header.InputChanged:Connect(function(i)
+    if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+        local delta = i.Position - dragStart
+        main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+
+-- Scroll
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -10, 1, -50)
+scroll.Position = UDim2.new(0, 5, 0, 45)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 2
+scroll.CanvasSize = UDim2.new()
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = main
+
+local list = Instance.new("UIListLayout")
+list.Padding = UDim.new(0, 5)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+list.Parent = scroll
+
+-- Botones más altos (40px) para dedos en tablet
+local function addToggle(name, key)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 38)
+    btn.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+    btn.Text = "[OFF] " .. name
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamMedium
+    btn.TextSize = 12
+    btn.Parent = scroll
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    btn.MouseButton1Click:Connect(function()
+        state[key] = not state[key]
+        btn.Text = "[" .. (state[key] and "ON" or "OFF") .. "] " .. name
+        btn.BackgroundColor3 = state[key] and Color3.fromRGB(100, 80, 200) or Color3.fromRGB(40, 40, 55)
+        
+        if key == "Fly" then
+            if state[key] then startFly() else stopFly() end
+        end
+        if key == "ESP_NPC" or key == "ESP_Threat" then
+            if not state.ESP_NPC and not state.ESP_Threat then clearESP() end
+        end
+    end)
+end
+
+-- Funciones del Menú
+addToggle("Auto Farm (Interactuar)", "AutoFarm")
+addToggle("Auto Defense (Amenazas)", "AutoDefense")
+addToggle("MODO AGRESIVO (Teletransporte)", "Aggressive")
+addToggle("Auto Minijuego (DropMerge)", "AutoMinigame")
+addToggle("ESP NPCs (Ver clientes)", "ESP_NPC")
+addToggle("ESP Amenazas (Ver FBI/IRS)", "ESP_Threat")
+addToggle("Speed Hack (Rápido)", "Speed")
+addToggle("God Mode (Inmortal)", "GodMode")
+addToggle("Noclip (Atravesar Paredes)", "Noclip")
+addToggle("Fly (Volar)", "Fly")
+addToggle("Anti-AFK (No ser expulsado)", "AntiAFK")
+
+-- Botón para Cerrar
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(1, 0, 0, 36)
+closeBtn.BackgroundColor3 = Color3.fromRGB(80, 30, 30)
+closeBtn.Text = "CERRAR MENÚ"
+closeBtn.TextColor3 = Color3.fromRGB(255, 200, 200)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.Parent = scroll
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+closeBtn.MouseButton1Click:Connect(function()
+    gui:Destroy()
+    notify("Menú Cerrado")
+end)
+
+notify("Secret Panel v10 Extreme Cargado")
